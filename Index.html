@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="ru" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>P2P Чат — без посредников</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- PeerJS -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+          },
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Кастомный скроллбар для чата */
+    #chatMessages::-webkit-scrollbar {
+      width: 6px;
+    }
+    #chatMessages::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    #chatMessages::-webkit-scrollbar-thumb {
+      background-color: rgba(148, 163, 184, 0.25);
+      border-radius: 9999px;
+    }
+    /* Плавное появление сообщений */
+    @keyframes msgFadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .msg-animate {
+      animation: msgFadeIn 0.2s ease-out forwards;
+    }
+    /* Фиксация высоты на мобильных устройствах */
+    html, body {
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 font-sans antialiased flex flex-col">
+
+  <!-- Основной контейнер приложения -->
+  <div class="w-full max-w-2xl mx-auto h-full flex flex-col bg-slate-900 sm:my-4 sm:h-[calc(100dvh-2rem)] sm:rounded-2xl sm:border sm:border-slate-800 sm:shadow-2xl overflow-hidden">
+
+    <!-- Шапка: заголовок и статус -->
+    <header class="shrink-0 px-4 py-3 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center shrink-0">
+          <svg class="w-5 h-5 text-indigo-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/>
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-base font-semibold text-white leading-tight truncate">P2P Чат</h1>
+          <div id="statusContainer" class="flex items-center gap-1.5 text-xs text-slate-400 mt-0.5">
+            <span id="statusDot" class="w-2 h-2 rounded-full bg-slate-500 shrink-0"></span>
+            <span id="statusText" class="truncate">Офлайн</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Кнопка отключения (показывается, когда есть активное соединение или открытая комната) -->
+      <button id="disconnectBtn" onclick="disconnectAll()" class="hidden px-3 py-1.5 text-xs font-medium text-rose-400 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 rounded-lg transition active:scale-95 shrink-0">
+        Выйти
+      </button>
+    </header>
+
+    <!-- Панель подключения / управления комнатой -->
+    <section id="connectionPanel" class="shrink-0 p-3.5 bg-slate-800/40 border-b border-slate-800 space-y-3">
+      <!-- Ряд 1: Создать комнату и блок с кодом -->
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="createBtn" onclick="createRoom()" class="flex-1 min-w-[160px] px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white text-sm font-medium rounded-xl transition flex items-center justify-center gap-2 shadow-sm">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+          </svg>
+          Создать комнату
+        </button>
+
+        <!-- Отображение созданного кода + кнопка копирования -->
+        <div id="myCodeBox" class="hidden flex-1 min-w-[170px] flex items-center justify-between gap-2 px-3 py-1.5 bg-slate-900 border border-indigo-500/40 rounded-xl">
+          <div class="flex flex-col">
+            <span class="text-[10px] uppercase tracking-wider text-slate-400 leading-none">Твой код</span>
+            <span id="myCodeValue" class="text-lg font-bold tracking-widest text-indigo-400 leading-tight">------</span>
+          </div>
+          <button id="copyCodeBtn" onclick="copyCode()" class="p-2 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition active:scale-95" title="Скопировать код">
+            <svg id="copyIcon" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+            </svg>
+            <svg id="checkIcon" class="w-5 h-5 text-emerald-400 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Ряд 2: Ввод кода друга и кнопка Войти -->
+      <div class="flex items-center gap-2">
+        <input
+          id="joinCodeInput"
+          type="text"
+          inputmode="numeric"
+          maxlength="6"
+          placeholder="Код друга (6 цифр)"
+          oninput="this.value = this.value.replace(/[^0-9]/g, '').slice(0, 6)"
+          onkeydown="if(event.key === 'Enter') joinRoom()"
+          class="flex-1 min-w-0 px-3.5 py-2.5 bg-slate-900 border border-slate-700 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 rounded-xl text-sm text-white placeholder-slate-500 tracking-widest outline-none transition"
+        >
+        <button id="joinBtn" onclick="joinRoom()" class="px-5 py-2.5 bg-slate-700 hover:bg-slate-600 active:bg-slate-800 text-white text-sm font-medium rounded-xl transition shrink-0">
+          Войти
+        </button>
+      </div>
+    </section>
+
+    <!-- Область сообщений чата -->
+    <main id="chatMessages" class="flex-1 overflow-y-auto p-4 space-y-3 flex flex-col">
+      <!-- Приветственное системное сообщение -->
+      <div id="emptyState" class="my-auto text-center px-4 py-8">
+        <div class="w-12 h-12 mx-auto mb-3 rounded-2xl bg-slate-800 flex items-center justify-center text-slate-400">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+          </svg>
+        </div>
+        <p class="text-sm font-medium text-slate-300">Прямая связь без серверов</p>
+        <p class="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
+          Нажмите «Создать комнату» и передайте 6-значный код собеседнику, либо введите код друга выше. Сообщения идут напрямую через WebRTC.
+        </p>
+      </div>
+    </main>
+
+    <!-- Уведомление-тост (вместо alert) -->
+    <div id="toast" class="hidden fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-slate-800 border border-slate-700 text-xs font-medium text-white shadow-lg transition-opacity"></div>
+
+    <!-- Панель ввода сообщения -->
+    <footer class="shrink-0 p-3 bg-slate-900 border-t border-slate-800">
+      <div class="flex items-center gap-2">
+        <input
+          id="msgInput"
+          type="text"
+          placeholder="Сообщение..."
+          autocomplete="off"
+          disabled
+          onkeydown="if(event.key === 'Enter') sendMessage()"
+          class="flex-1 min-w-0 px-4 py-2.5 bg-slate-800 border border-slate-700 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl text-sm text-white placeholder-slate-400 outline-none transition"
+        >
+        <button
+          id="sendBtn"
+          onclick="sendMessage()"
+          disabled
+          class="p-2.5 px-4 bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-white text-sm font-medium rounded-xl transition flex items-center justify-center gap-1.5 shrink-0"
+        >
+          <span class="hidden sm:inline">Отправить</span>
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/>
+          </svg>
+        </button>
+      </div>
+    </footer>
+
+  </div>
+
+  <script>
+    // Состояние приложения
+    let peer = null;
+    let conn = null;
+    let currentRoomCode = null;
+    let toastTimer = null;
+
+    // Элементы DOM
+    const statusDot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+    const disconnectBtn = document.getElementById('disconnectBtn');
+    const myCodeBox = document.getElementById('myCodeBox');
+    const myCodeValue = document.getElementById('myCodeValue');
+    const joinCodeInput = document.getElementById('joinCodeInput');
+    const chatMessages = document.getElementById('chatMessages');
+    const emptyState = document.getElementById('emptyState');
+    const msgInput = document.getElementById('msgInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const toastEl = document.getElementById('toast');
+    const copyIcon = document.getElementById('copyIcon');
+    const checkIcon = document.getElementById('checkIcon');
+
+    /**
+     * Обновление статуса соединения в шапке
+     * @param {string} text - Текст статуса
+     * @param {'offline'|'waiting'|'connecting'|'online'|'error'} state - Тип состояния для цвета индикатора
+     */
+    function setStatus(text, state = 'offline') {
+      statusText.textContent = text;
+      statusDot.className = 'w-2 h-2 rounded-full shrink-0';
+
+      const colorMap = {
+        offline: 'bg-slate-500',
+        waiting: 'bg-amber-400 animate-pulse',
+        connecting: 'bg-sky-400 animate-pulse',
+        online: 'bg-emerald-400',
+        error: 'bg-rose-500'
+      };
+      statusDot.classList.add(...(colorMap[state] || colorMap.offline).split(' '));
+    }
+
+    /**
+     * Показ всплывающего уведомления (без использования alert)
+     */
+    function showToast(message) {
+      toastEl.textContent = message;
+      toastEl.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toastEl.classList.add('hidden');
+      }, 2500);
+    }
+
+    /**
+     * Генерация случайного 6-значного цифрового кода
+     */
+    function generateCode6() {
+      return String(Math.floor(100000 + Math.random() * 900000));
+    }
+
+    /**
+     * Получение текущего времени в формате ЧЧ:ММ
+     */
+    function getTimeNow() {
+      return new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    }
+
+    /**
+     * Добавление системного уведомления внутрь окна чата
+     */
+    function addSystemMessage(text) {
+      if (emptyState) emptyState.classList.add('hidden');
+      const div = document.createElement('div');
+      div.className = 'text-center my-1 msg-animate';
+      div.innerHTML = `<span class="inline-block px-3 py-1 rounded-full bg-slate-800/80 text-[11px] text-slate-400">${escapeHtml(text)}</span>`;
+      chatMessages.appendChild(div);
+      scrollToBottom();
+    }
+
+    /**
+     * Добавление сообщения в чат
+     * @param {string} text - Текст сообщения
+     * @param {'me'|'peer'} sender - Отправитель
+     */
+    function addChatMessage(text, sender) {
+      if (emptyState) emptyState.classList.add('hidden');
+
+      const isMe = sender === 'me';
+      const wrapper = document.createElement('div');
+      wrapper.className = `flex flex-col ${isMe ? 'items-end' : 'items-start'} msg-animate`;
+
+      const bubble = document.createElement('div');
+      bubble.className = isMe
+        ? 'max-w-[82%] px-3.5 py-2 rounded-2xl rounded-br-sm bg-indigo-600 text-white text-sm shadow-sm break-words'
+        : 'max-w-[82%] px-3.5 py-2 rounded-2xl rounded-bl-sm bg-slate-800 text-slate-100 border border-slate-700/70 text-sm shadow-sm break-words';
+
+      const senderLabel = document.createElement('div');
+      senderLabel.className = `text-[10px] mb-0.5 ${isMe ? 'text-indigo-200 text-right' : 'text-slate-400 text-left'}`;
+      senderLabel.textContent = `${isMe ? 'Я' : 'Друг'} • ${getTimeNow()}`;
+
+      const content = document.createElement('div');
+      content.className = 'whitespace-pre-wrap leading-relaxed';
+      content.textContent = text;
+
+      bubble.appendChild(senderLabel);
+      bubble.appendChild(content);
+      wrapper.appendChild(bubble);
+      chatMessages.appendChild(wrapper);
+      scrollToBottom();
+    }
+
+    /**
+     * Автопрокрутка чата вниз
+     */
+    function scrollToBottom() {
+      chatMessages.scrollTop = chatMessages.scrollHeight;
+    }
+
+    /**
+     * Экранирование HTML для безопасного вывода
+     */
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, (m) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[m]));
+    }
+
+    /**
+     * Включение / выключение поля ввода сообщения
+     */
+    function setChatEnabled(enabled) {
+      msgInput.disabled = !enabled;
+      sendBtn.disabled = !enabled;
+      if (enabled) {
+        msgInput.focus();
+      }
+    }
+
+    /**
+     * Очистка текущих подключений
+     */
+    function cleanupPeer() {
+      if (conn) {
+        conn.close();
+        conn = null;
+      }
+      if (peer) {
+        peer.destroy();
+        peer = null;
+      }
+      currentRoomCode = null;
+      setChatEnabled(false);
+    }
+
+    /**
+     * Полный выход из комнаты
+     */
+    function disconnectAll() {
+      cleanupPeer();
+      myCodeBox.classList.add('hidden');
+      disconnectBtn.classList.add('hidden');
+      setStatus('Офлайн', 'offline');
+      addSystemMessage('Вы отключились от комнаты');
+    }
+
+    /**
+     * Привязка обработчиков к DataChannel соединению
+     */
+    function bindConnection(connection) {
+      conn = connection;
+      setStatus('Подключение...', 'connecting');
+
+      conn.on('open', () => {
+        setStatus('связь прямая (P2P)', 'online');
+        setChatEnabled(true);
+        disconnectBtn.classList.remove('hidden');
+        addSystemMessage('Прямое P2P-соединение установлено. Можно общаться!');
+      });
+
+      conn.on('data', (data) => {
+        if (typeof data === 'string') {
+          addChatMessage(data, 'peer');
+        } else if (data && data.text) {
+          addChatMessage(String(data.text), 'peer');
+        }
+      });
+
+      conn.on('close', () => {
+        setStatus('Собеседник отключился', 'offline');
+        setChatEnabled(false);
+        addSystemMessage('Соединение закрыто собеседником');
+        conn = null;
+      });
+
+      conn.on('error', (err) => {
+        setStatus('Ошибка соединения', 'error');
+        setChatEnabled(false);
+        showToast('Ошибка канала: ' + (err.type || err.message || 'неизвестно'));
+      });
+    }
+
+    /**
+     * Обработка ошибок PeerJS с понятными русскими сообщениями
+     */
+    function handlePeerError(err) {
+      console.error('PeerJS error:', err);
+      const type = err.type;
+
+      if (type === 'unavailable-id') {
+        setStatus('Код занят, попробуйте ещё раз', 'error');
+        showToast('Этот 6-значный код уже занят. Нажмите «Создать комнату» снова.');
+      } else if (type === 'peer-unavailable') {
+        setStatus('Комната не найдена', 'error');
+        showToast('Собеседник с таким кодом не найден в сети.');
+      } else if (type === 'network' || type === 'disconnected') {
+        setStatus('Потеряна связь с сервером знакомства', 'error');
+        showToast('Проверьте подключение к интернету.');
+      } else {
+        setStatus('Ошибка: ' + (type || 'сбой'), 'error');
+        showToast('Ошибка PeerJS: ' + (type || err.message));
+      }
+    }
+
+    /**
+     * Создание комнаты (роль хоста)
+     */
+    function createRoom() {
+      cleanupPeer();
+      const code = generateCode6();
+      currentRoomCode = code;
+
+      myCodeValue.textContent = code;
+      myCodeBox.classList.remove('hidden');
+      disconnectBtn.classList.remove('hidden');
+      setStatus('Создание комнаты...', 'connecting');
+
+      try {
+        peer = new Peer(code);
+
+        peer.on('open', (id) => {
+          setStatus(`Ожидание собеседника (${id})`, 'waiting');
+          addSystemMessage(`Комната ${id} создана. Передайте код другу.`);
+        });
+
+        peer.on('connection', (incomingConn) => {
+          if (conn && conn.open) {
+            incomingConn.close();
+            return;
+          }
+          bindConnection(incomingConn);
+        });
+
+        peer.on('error', handlePeerError);
+
+        peer.on('disconnected', () => {
+          if (!conn || !conn.open) {
+            setStatus('Соединение потеряно', 'error');
+          }
+        });
+      } catch (e) {
+        setStatus('Ошибка запуска PeerJS', 'error');
+        showToast('Не удалось инициализировать WebRTC');
+      }
+    }
+
+    /**
+     * Вход в комнату по 6-значному коду
+     */
+    function joinRoom() {
+      const targetCode = joinCodeInput.value.trim();
+      if (targetCode.length !== 6) {
+        showToast('Введите ровно 6 цифр кода комнаты');
+        joinCodeInput.focus();
+        return;
+      }
+
+      cleanupPeer();
+      myCodeBox.classList.add('hidden');
+      disconnectBtn.classList.remove('hidden');
+      setStatus(`Подключение к ${targetCode}...`, 'connecting');
+
+      try {
+        peer = new Peer();
+
+        peer.on('open', () => {
+          const outgoingConn = peer.connect(targetCode, { reliable: true });
+          bindConnection(outgoingConn);
+        });
+
+        peer.on('error', handlePeerError);
+      } catch (e) {
+        setStatus('Ошибка запуска PeerJS', 'error');
+        showToast('Не удалось инициализировать WebRTC');
+      }
+    }
+
+    /**
+     * Отправка сообщения по P2P каналу
+     */
+    function sendMessage() {
+      const text = msgInput.value.trim();
+      if (!text) return;
+
+      if (!conn || !conn.open) {
+        showToast('Нет активного P2P-соединения');
+        return;
+      }
+
+      try {
+        conn.send(text);
+        addChatMessage(text, 'me');
+        msgInput.value = '';
+        msgInput.focus();
+      } catch (e) {
+        showToast('Не удалось отправить сообщение');
+      }
+    }
+
+    /**
+     * Копирование 6-значного кода в буфер обмена (с поддержкой iFrame через execCommand)
+     */
+    function copyCode() {
+      if (!currentRoomCode) return;
+
+      const textArea = document.createElement('textarea');
+      textArea.value = currentRoomCode;
+      textArea.style.position = 'fixed';
+      textArea.style.left = '-9999px';
+      document.body.appendChild(textArea);
+      textArea.select();
+
+      try {
+        document.execCommand('copy');
+        copyIcon.classList.add('hidden');
+        checkIcon.classList.remove('hidden');
+        showToast(`Код ${currentRoomCode} скопирован`);
+        setTimeout(() => {
+          copyIcon.classList.remove('hidden');
+          checkIcon.classList.add('hidden');
+        }, 1800);
+      } catch (err) {
+        showToast('Не удалось скопировать код');
+      } finally {
+        document.body.removeChild(textArea);
+      }
+    }
+  </script>
+</body>
+</html>
